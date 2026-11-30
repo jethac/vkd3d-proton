@@ -4553,26 +4553,6 @@ void vkd3d_vertex_input_pipeline_free(struct hash_map_entry *entry, void *userda
     VK_CALL(vkDestroyPipeline(device->vk_device, pipeline->vk_pipeline, NULL));
 }
 
-static uint32_t vkd3d_view_mask_to_multiview_mask(
-        struct d3d12_graphics_pipeline_state *graphics, uint32_t view_mask)
-{
-    /* Convert D3D12 view mask to the remapped Vulkan multiview mask. */
-    uint32_t base_mask = graphics->multiview.view_mask;
-    uint32_t mask = 0;
-
-    while (base_mask)
-    {
-        unsigned int vk_index = vkd3d_bitmask_iter32(&base_mask);
-        unsigned int view_id;
-
-        view_id = (graphics->multiview.spec_data_index_to_id_mapping >> (2 * vk_index)) & 3;
-        if (view_mask & (1u << view_id))
-            mask |= 1u << vk_index;
-    }
-
-    return mask;
-}
-
 void vkd3d_fragment_output_pipeline_desc_init(struct vkd3d_fragment_output_pipeline_desc *desc,
         struct d3d12_pipeline_state *state, const struct vkd3d_format *dsv_format,
         uint32_t dynamic_view_mask, uint32_t dynamic_state_flags)
@@ -7106,7 +7086,7 @@ VkPipeline d3d12_pipeline_state_get_pipeline(struct d3d12_pipeline_state *state,
     /* We also need a fallback pipeline if view instance mask does not match. */
     if (state->graphics.multiview.view_mask &&
             state->graphics.multiview.dynamic_mask &&
-            dyn_state->view_mask != state->graphics.multiview.default_mask)
+            (dyn_state->view_mask & state->graphics.multiview.default_mask) != state->graphics.multiview.default_mask)
         return VK_NULL_HANDLE;
 
     *dynamic_state_flags = state->graphics.pipeline_dynamic_states;
@@ -7141,7 +7121,7 @@ VkPipeline d3d12_pipeline_state_get_or_create_pipeline(struct d3d12_pipeline_sta
     }
 
     pipeline_key.dsv_format = dsv_format ? dsv_format->vk_format : VK_FORMAT_UNDEFINED;
-    pipeline_key.view_mask = graphics->multiview.dynamic_mask ? dyn_state->view_mask : 0;
+    pipeline_key.view_mask = graphics->multiview.dynamic_mask ? (dyn_state->view_mask & graphics->multiview.default_mask) : 0;
 
     if (!(graphics->pipeline_dynamic_states & VKD3D_DYNAMIC_STATE_RASTERIZATION_SAMPLES))
     {

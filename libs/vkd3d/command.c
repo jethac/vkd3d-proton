@@ -1855,7 +1855,6 @@ static void *vkd3d_shared_fence_worker_main(void *userdata)
         }
     }
 
-
     return NULL;
 }
 
@@ -5246,7 +5245,7 @@ static bool d3d12_command_list_gather_pending_queries(struct d3d12_command_list 
         VkDeviceSize resolve_buffer_offset;
         VkDeviceSize resolve_buffer_size;
     };
-    
+
     struct dispatch_entry *dispatches = NULL;
     size_t dispatch_size = 0;
     size_t dispatch_count = 0;
@@ -5259,7 +5258,7 @@ static bool d3d12_command_list_gather_pending_queries(struct d3d12_command_list 
         VkDeviceSize offset;
         VkDeviceSize stride;
     };
-    
+
     struct resolve_entry *resolves = NULL;
     size_t resolve_size = 0;
     size_t resolve_count = 0;
@@ -5276,7 +5275,7 @@ static bool d3d12_command_list_gather_pending_queries(struct d3d12_command_list 
         struct query_entry *entry;
         unsigned int dispatch_id;
     };
-    
+
     struct query_entry *dst_queries = NULL;
     struct query_entry *query_list = NULL;
     struct query_map *query_map = NULL;
@@ -7320,8 +7319,8 @@ static bool d3d12_command_list_update_rendering_info(struct d3d12_command_list *
 
     if (graphics)
     {
-        rendering_info->info.viewMask = graphics->multiview.dynamic_mask ?
-                list->dynamic_state.view_mask : graphics->multiview.view_mask;
+        rendering_info->info.viewMask = vkd3d_graphics_pipeline_effective_view_mask(
+                graphics, list->dynamic_state.view_mask);
     }
     else
     {
@@ -7617,7 +7616,8 @@ static bool d3d12_command_list_update_graphics_pipeline(struct d3d12_command_lis
 
     /* We cannot compile a PSO with 0 mask since that's just a normal draw,
      * but the obvious solution is to skip the draw. */
-    if (list->state->graphics.multiview.dynamic_mask && list->dynamic_state.view_mask == 0)
+    if (list->state->graphics.multiview.dynamic_mask &&
+            vkd3d_graphics_pipeline_effective_view_mask(&list->state->graphics, list->dynamic_state.view_mask) == 0)
         return false;
 
     if (list->dynamic_state.vk_primitive_topology == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST &&
@@ -7652,8 +7652,8 @@ static bool d3d12_command_list_update_graphics_pipeline(struct d3d12_command_lis
     }
 
     pso_invalidates_rp = false;
-    view_mask = list->state->graphics.multiview.dynamic_mask ?
-            list->dynamic_state.view_mask : list->state->graphics.multiview.view_mask;
+    view_mask = vkd3d_graphics_pipeline_effective_view_mask(
+            &list->state->graphics, list->dynamic_state.view_mask);
 
     /* With unified layouts, we can mitigate this, since layout will always be either GENERAL or UNDEFINED anyway.
      * If we have unused_attachments, UNDEFINED use will follow OMSetRenderTargets.
@@ -9808,7 +9808,7 @@ struct d3d12_image_copy_barrier
         ◦ VK_FORMAT_R16_SFLOAT, VK_FORMAT_R16_UNORM, VK_FORMAT_R16_SNORM, VK_FORMAT_R16_UINT, VK_FORMAT_R16_SINT
     • 8-bit stencil (VK_FORMAT_S8_UINT, VK_FORMAT_D16_UNORM_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT)
         ◦ VK_FORMAT_R8_UINT, VK_FORMAT_R8_SINT, VK_FORMAT_R8_UNORM, VK_FORMAT_R8_SNORM
- 
+
  * assume if one format is depth/stencil and the other is color then it is allowed
  */
 static bool d3d12_command_list_check_ds_color_copy_compatibility(struct d3d12_command_list *list,
@@ -18074,7 +18074,7 @@ static char *decode_pix_blob(const void *data, size_t size)
     is_ansi = *data_uint64_aligned & PIXEventsStringIsANSIReadMask;
 
     data_uint64_aligned++;
-    
+
     if (is_ansi)
     {
         label_str_length = (size - 24);
@@ -20202,7 +20202,8 @@ static void STDMETHODCALLTYPE d3d12_command_list_SetViewInstanceMask(d3d12_comma
      * This is the simplest approach we can get away with ... */
     if (list->state && list->state->pipeline_type != VKD3D_PIPELINE_TYPE_COMPUTE &&
             list->state->graphics.multiview.dynamic_mask &&
-            mask != list->dynamic_state.view_mask)
+            vkd3d_graphics_pipeline_effective_view_mask(&list->state->graphics, mask) !=
+                    vkd3d_graphics_pipeline_effective_view_mask(&list->state->graphics, list->dynamic_state.view_mask))
     {
         d3d12_command_list_invalidate_current_pipeline(list, false);
     }

@@ -2391,6 +2391,38 @@ static inline unsigned int dsv_attachment_mask(const struct d3d12_graphics_pipel
     return 1u << graphics->rt_count;
 }
 
+static inline uint32_t vkd3d_view_mask_to_multiview_mask(
+        const struct d3d12_graphics_pipeline_state *graphics, uint32_t view_mask)
+{
+
+    uint32_t base_mask = graphics->multiview.view_mask;
+    uint32_t mask = 0;
+
+    while (base_mask)
+    {
+        unsigned int vk_index = vkd3d_bitmask_iter32(&base_mask);
+        unsigned int view_id;
+
+        view_id = (graphics->multiview.spec_data_index_to_id_mapping >> (2 * vk_index)) & 3;
+        if (view_mask & (1u << view_id))
+            mask |= 1u << vk_index;
+    }
+
+    return mask;
+}
+
+static inline uint32_t vkd3d_graphics_pipeline_effective_view_mask(
+        const struct d3d12_graphics_pipeline_state *graphics, uint32_t dynamic_view_mask)
+{
+    if (!graphics->multiview.view_mask)
+        return 0;
+
+    if (!graphics->multiview.dynamic_mask)
+        return graphics->multiview.view_mask;
+
+    return vkd3d_view_mask_to_multiview_mask(graphics, dynamic_view_mask);
+}
+
 struct d3d12_compute_pipeline_state
 {
     VkPipeline vk_pipeline;
