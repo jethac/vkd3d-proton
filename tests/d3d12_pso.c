@@ -1460,7 +1460,7 @@ void test_create_pipeline_with_null_root_signature(void)
     desc.no_pipeline = true;
     if (!init_test_context(&context, &desc))
         return;
-    
+
     command_list = context.list;
     queue = context.queue;
 
@@ -3684,6 +3684,60 @@ void test_view_instancing(void)
     }
 
     ID3D12PipelineState_Release(pso);
+
+    {
+        static const D3D12_VIEW_INSTANCE_LOCATION view_instance_locations_offset[2] =
+        {
+            { 0, 2 },
+            { 0, 3 },
+        };
+        static const union d3d12_view_instancing_subobject view_instancing_offset_masked =
+        {
+            .type = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_VIEW_INSTANCING,
+            .view_instancing_desc = { ARRAY_SIZE(view_instance_locations_offset),
+                    view_instance_locations_offset,
+                    D3D12_VIEW_INSTANCING_FLAG_ENABLE_VIEW_INSTANCE_MASKING },
+        };
+        static const unsigned int offset_mask_tests[] = { 0xf, 0x1, 0x2, 0x4 };
+
+        pso_vs_ps_desc.view_instancing = view_instancing_offset_masked;
+        hr = create_pipeline_state_from_stream(device2, &pso_vs_ps_desc, &pso);
+        ok(hr == S_OK, "Failed to create graphics pipeline, hr %#x.\n", (int)hr);
+
+        for (i = 0; i < ARRAY_SIZE(offset_mask_tests); i++)
+        {
+            transition_resource_state(context.list, context.render_target, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+
+            ID3D12GraphicsCommandList_OMSetRenderTargets(context.list, 1, &context.rtv, TRUE, NULL);
+            ID3D12GraphicsCommandList_ClearRenderTargetView(context.list, context.rtv, clear_value, 0, NULL);
+            ID3D12GraphicsCommandList_SetGraphicsRootSignature(context.list, context.root_signature);
+            ID3D12GraphicsCommandList_SetPipelineState(context.list, pso);
+            ID3D12GraphicsCommandList_RSSetViewports(context.list, 1, &context.viewport);
+            ID3D12GraphicsCommandList_RSSetScissorRects(context.list, 1, &context.scissor_rect);
+            ID3D12GraphicsCommandList_IASetPrimitiveTopology(context.list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            ID3D12GraphicsCommandList1_SetViewInstanceMask(command_list1, offset_mask_tests[i]);
+            ID3D12GraphicsCommandList_DrawInstanced(context.list, 3, 1, 0, 0);
+
+            transition_resource_state(context.list, context.render_target, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+
+            for (j = 0; j < 4; j++)
+            {
+                vkd3d_test_set_context("offset mask %#x, layer %u", offset_mask_tests[i], j);
+                if (j == 2 && (offset_mask_tests[i] & 0x1))
+                    expected = 0;
+                else if (j == 3 && (offset_mask_tests[i] & 0x2))
+                    expected = 1;
+                else
+                    expected = 0xffff;
+
+                check_sub_resource_uint(context.render_target, j, context.queue, context.list, expected, 0);
+                reset_command_list(context.list, context.allocator);
+            }
+        }
+
+        vkd3d_test_set_context(NULL);
+        ID3D12PipelineState_Release(pso);
+    }
 
     /* Test single layer with multiple viewports. Also use the opportunity to test indexed draws. */
     pso_vs_ps_desc.view_instancing = view_instancing_viewports_subobject;
