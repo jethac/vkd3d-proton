@@ -2106,7 +2106,7 @@ HRESULT d3d12_root_signature_create_empty(struct d3d12_device *device,
 
     /* For pipeline libraries, (and later DXR to some degree), we need a way to
      * compare root signature objects. */
-    object->pso_compatibility_hash = 0;
+    object->pso_compatibility_hash = VKD3D_CONFIG_FLAG_IS_SET(VIEW_INSTANCING_SAME_LAYER) ? 0x5649534cull : 0;
     object->layout_compatibility_hash = 0;
 
     if (FAILED(hr))
@@ -2162,7 +2162,8 @@ static HRESULT d3d12_root_signature_create_from_blob(struct d3d12_device *device
 
     /* For pipeline libraries, (and later DXR to some degree), we need a way to
      * compare root signature objects. */
-    object->pso_compatibility_hash = compatibility_hash;
+    object->pso_compatibility_hash = VKD3D_CONFIG_FLAG_IS_SET(VIEW_INSTANCING_SAME_LAYER)
+            ? hash_fnv1_iterate_u32(compatibility_hash, 0x5649534cu) : compatibility_hash;
 
     if (d3d12_device_use_descriptor_heap(device))
     {
@@ -5025,23 +5026,29 @@ static HRESULT d3d12_pipeline_state_graphics_handle_meta(struct d3d12_pipeline_s
         }
         else if (graphics->multiview.view_mask)
         {
-            /* TODO: If we have debug ring, might need to find a nice way to "fuse" spec constant info blocks. */
             struct vkd3d_shader_spec_info *info = &graphics->spec_info[i];
 
             info->spec_info.pData = info->generic_u32;
-            info->spec_info.dataSize = 2 * sizeof(uint32_t);
             info->spec_info.pMapEntries = info->map_entries;
-            info->spec_info.mapEntryCount = 2;
-
             info->map_entries[0].constantID = VKD3D_SHADER_VIEW_INDEX_TO_VIEW_ID_SPEC_CONSTANT;
             info->map_entries[0].offset = 0;
             info->map_entries[0].size = sizeof(uint32_t);
-            info->map_entries[1].constantID = VKD3D_SHADER_VIEW_ID_TO_VIEWPORT_SPEC_CONSTANT;
-            info->map_entries[1].offset = sizeof(uint32_t);
-            info->map_entries[1].size = sizeof(uint32_t);
-
             info->generic_u32[0] = graphics->multiview.spec_data_index_to_id_mapping;
-            info->generic_u32[1] = graphics->multiview.spec_data_viewport_mapping;
+
+            if (graphics->multiview.same_layer_hw)
+            {
+                info->spec_info.dataSize = sizeof(uint32_t);
+                info->spec_info.mapEntryCount = 1;
+            }
+            else
+            {
+                info->spec_info.dataSize = 2 * sizeof(uint32_t);
+                info->spec_info.mapEntryCount = 2;
+                info->map_entries[1].constantID = VKD3D_SHADER_VIEW_ID_TO_VIEWPORT_SPEC_CONSTANT;
+                info->map_entries[1].offset = sizeof(uint32_t);
+                info->map_entries[1].size = sizeof(uint32_t);
+                info->generic_u32[1] = graphics->multiview.spec_data_viewport_mapping;
+            }
 
             graphics->stages[i].pSpecializationInfo = &info->spec_info;
         }
@@ -5308,6 +5315,35 @@ static bool d3d12_pipeline_state_validate_view_instancing(struct d3d12_device *d
     {
         FIXME_ONCE("Multiview + tessellation is used, but device does not support it.\n");
         return false;
+    }
+
+    if (VKD3D_CONFIG_FLAG_IS_SET(VIEW_INSTANCING_SAME_LAYER) &&
+            desc->view_instancing_desc.ViewInstanceCount >= 2 &&
+            desc->view_instancing_desc.ViewInstanceCount <= limit)
+    {
+        bool all_layer_zero = true;
+        bool identity_viewports = true;
+
+        for (i = 0; i < desc->view_instancing_desc.ViewInstanceCount; i++)
+        {
+            const D3D12_VIEW_INSTANCE_LOCATION *loc = &desc->view_instancing_desc.pViewInstanceLocations[i];
+            if (loc->RenderTargetArrayIndex != 0)
+                all_layer_zero = false;
+            if (loc->ViewportArrayIndex != i)
+                identity_viewports = false;
+        }
+
+        if (all_layer_zero && identity_viewports)
+        {
+            graphics->multiview.same_layer_hw = true;
+            graphics->multiview.view_mask = (1u << desc->view_instancing_desc.ViewInstanceCount) - 1u;
+            graphics->multiview.default_mask = graphics->multiview.view_mask;
+            graphics->multiview.spec_data_index_to_id_mapping = 0;
+            graphics->multiview.spec_data_viewport_mapping = 0;
+            for (i = 0; i < desc->view_instancing_desc.ViewInstanceCount; i++)
+                graphics->multiview.spec_data_index_to_id_mapping |= i << (i * 2);
+            return true;
+        }
     }
 
     for (i = 0; i < desc->view_instancing_desc.ViewInstanceCount; i++)

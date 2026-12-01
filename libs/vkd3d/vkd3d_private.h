@@ -2381,6 +2381,7 @@ struct d3d12_graphics_pipeline_state
         uint32_t spec_data_viewport_mapping;
         uint32_t default_mask;
         bool dynamic_mask;
+        bool same_layer_hw;
     } multiview;
 
     bool disable_optimization;
